@@ -12,15 +12,9 @@ type ApiColumn = {
   type: string;
 };
 
-type ApiWorkspace = {
-  id?: string;
-  name?: string;
-};
-
 type ApiBoardSummary = {
   id: string;
   name: string;
-  workspace?: ApiWorkspace | null;
   columns?: ApiColumn[];
 };
 
@@ -234,7 +228,6 @@ function normalizeBoard(board: ApiBoard): DsarBoard {
   return {
     id: board.id,
     name: board.name,
-    workspaceName: board.workspace?.name,
     columns,
     items: (board.items_page?.items ?? []).map((item) => normalizeItem(item, byColumnId))
   };
@@ -249,7 +242,6 @@ async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardP
         boards(limit: $limit, page: $page) {
           id
           name
-          workspace { id name }
           columns { id title type }
         }
       }
@@ -275,7 +267,6 @@ async function fetchBoardItems(api: MondayApi, summary: ApiBoardSummary, itemLim
       boards(ids: $boardId) {
         id
         name
-        workspace { id name }
         columns { id title type }
         items_page(limit: $limit) {
           cursor

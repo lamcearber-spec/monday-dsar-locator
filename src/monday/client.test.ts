@@ -88,5 +88,6 @@ describe("scanMondayAccount", () => {
     expect(joinedQueries).toContain("next_items_page(cursor: $cursor, limit: $limit)");
     expect(joinedQueries).toContain("... on MirrorValue");
     expect(joinedQueries).toContain("... on BoardRelationValue");
+    expect(joinedQueries).not.toContain("workspace");
   });
 });
