@@ -1,0 +1,327 @@
+import { valueToText } from "../dsar/normalize";
+import type { DsarBoard, DsarColumn, DsarColumnValue, DsarItem, DsarUpdate } from "../dsar/types";
+
+export type MondayApi = (
+  query: string,
+  options?: { variables?: Record<string, unknown> }
+) => Promise<{ data?: unknown; errors?: Array<{ message?: string }> }>;
+
+type ApiColumn = {
+  id: string;
+  title: string;
+  type: string;
+};
+
+type ApiWorkspace = {
+  id?: string;
+  name?: string;
+};
+
+type ApiBoardSummary = {
+  id: string;
+  name: string;
+  workspace?: ApiWorkspace | null;
+  columns?: ApiColumn[];
+};
+
+type ApiLinkedItem = {
+  id: string;
+  name: string;
+};
+
+type ApiMirroredItem = {
+  linked_item?: ApiLinkedItem | null;
+  mirrored_value?: unknown;
+};
+
+type ApiColumnValue = {
+  id: string;
+  text?: string | null;
+  value?: unknown;
+  type?: string | null;
+  display_value?: string | null;
+  linked_item_ids?: string[];
+  linked_items?: ApiLinkedItem[];
+  mirrored_items?: ApiMirroredItem[];
+  updated_at?: string | null;
+};
+
+type ApiUpdate = {
+  id: string;
+  text_body?: string | null;
+  body?: string | null;
+  created_at?: string | null;
+};
+
+type ApiGroup = {
+  id?: string;
+  title?: string;
+};
+
+type ApiItem = {
+  id: string;
+  name: string;
+  url?: string;
+  group?: ApiGroup | null;
+  column_values?: ApiColumnValue[];
+  updates?: ApiUpdate[];
+  subitems?: ApiItem[];
+};
+
+type ApiItemsPage = {
+  cursor?: string | null;
+  items?: ApiItem[];
+};
+
+type ApiBoard = ApiBoardSummary & {
+  items_page?: ApiItemsPage;
+};
+
+export type MondayScanOptions = {
+  boardLimit?: number;
+  itemLimit?: number;
+  maxBoardPages?: number;
+};
+
+const columnValueFields = `
+  id
+  text
+  value
+  type
+  ... on MirrorValue {
+    display_value
+    mirrored_items {
+      linked_item { id name }
+    }
+  }
+  ... on BoardRelationValue {
+    display_value
+    linked_item_ids
+    linked_items { id name }
+    updated_at
+  }
+`;
+
+const itemFields = `
+  id
+  name
+  url
+  group { id title }
+  column_values { ${columnValueFields} }
+  updates { id text_body body created_at }
+  subitems {
+    id
+    name
+    url
+    column_values { ${columnValueFields} }
+    updates { id text_body body created_at }
+  }
+`;
+
+function dataRecord(response: { data?: unknown; errors?: Array<{ message?: string }> }): Record<string, unknown> {
+  if (response.errors?.length) {
+    throw new Error(response.errors.map((error) => error.message ?? "monday API error").join("; "));
+  }
+
+  if (!response.data || typeof response.data !== "object") {
+    throw new Error("monday API returned no data.");
+  }
+
+  return response.data as Record<string, unknown>;
+}
+
+function isRetryable(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
+  return /rate|complexity|cursor|timeout|temporar/i.test(error.message);
+}
+
+async function pause(ms: number): Promise<void> {
+  await new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function queryWithRetry(
+  api: MondayApi,
+  query: string,
+  variables: Record<string, unknown>,
+  retries = 2
+): Promise<Record<string, unknown>> {
+  let attempt = 0;
+
+  while (true) {
+    try {
+      return dataRecord(await api(query, { variables }));
+    } catch (error) {
+      if (attempt >= retries || !isRetryable(error)) {
+        throw error;
+      }
+
+      attempt += 1;
+      await pause(500 * attempt);
+    }
+  }
+}
+
+function parseColumnValue(raw: unknown): unknown {
+  if (typeof raw !== "string") {
+    return raw;
+  }
+
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
+function normalizeColumns(columns: ApiColumn[] | undefined): DsarColumn[] {
+  return (columns ?? []).map((column) => ({
+    id: column.id,
+    title: column.title,
+    type: column.type
+  }));
+}
+
+function columnMap(columns: DsarColumn[]): Map<string, DsarColumn> {
+  return new Map(columns.map((column) => [column.id, column]));
+}
+
+function normalizeColumnValue(value: ApiColumnValue, columns: Map<string, DsarColumn>): DsarColumnValue {
+  const column = columns.get(value.id);
+
+  return {
+    id: value.id,
+    title: column?.title ?? value.id,
+    type: value.type ?? column?.type ?? "",
+    text: value.text ?? "",
+    value: parseColumnValue(value.value),
+    displayValue: value.display_value ?? null,
+    linkedItems: (value.linked_items ?? []).map((item) => ({ id: item.id, name: item.name })),
+    mirroredItems: (value.mirrored_items ?? []).map((item) => ({
+      linkedItem: item.linked_item ? { id: item.linked_item.id, name: item.linked_item.name } : undefined,
+      valueText: valueToText(item.mirrored_value)
+    })),
+    updatedAt: value.updated_at ?? null
+  };
+}
+
+function normalizeUpdate(update: ApiUpdate): DsarUpdate {
+  return {
+    id: update.id,
+    text: update.text_body ?? update.body ?? "",
+    createdAt: update.created_at ?? null
+  };
+}
+
+function normalizeItem(item: ApiItem, columns: Map<string, DsarColumn>): DsarItem {
+  return {
+    id: item.id,
+    name: item.name,
+    url: item.url,
+    groupTitle: item.group?.title,
+    columnValues: (item.column_values ?? []).map((value) => normalizeColumnValue(value, columns)),
+    updates: (item.updates ?? []).map(normalizeUpdate),
+    subitems: (item.subitems ?? []).map((subitem) => normalizeItem(subitem, columns))
+  };
+}
+
+function normalizeBoard(board: ApiBoard): DsarBoard {
+  const columns = normalizeColumns(board.columns);
+  const byColumnId = columnMap(columns);
+
+  return {
+    id: board.id,
+    name: board.name,
+    workspaceName: board.workspace?.name,
+    columns,
+    items: (board.items_page?.items ?? []).map((item) => normalizeItem(item, byColumnId))
+  };
+}
+
+async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardPages: number): Promise<ApiBoardSummary[]> {
+  const summaries: ApiBoardSummary[] = [];
+
+  for (let page = 1; page <= maxBoardPages; page += 1) {
+    const data = await queryWithRetry(api, `
+      query BoardSummaries($limit: Int!, $page: Int!) {
+        boards(limit: $limit, page: $page) {
+          id
+          name
+          workspace { id name }
+          columns { id title type }
+        }
+      }
+    `, { limit: boardLimit, page });
+
+    const boards = data.boards;
+    if (!Array.isArray(boards) || boards.length === 0) {
+      break;
+    }
+
+    summaries.push(...(boards as ApiBoardSummary[]));
+    if (boards.length < boardLimit) {
+      break;
+    }
+  }
+
+  return summaries;
+}
+
+async function fetchBoardItems(api: MondayApi, summary: ApiBoardSummary, itemLimit: number): Promise<DsarBoard> {
+  const firstPage = await queryWithRetry(api, `
+    query BoardItems($boardId: [ID!]!, $limit: Int!) {
+      boards(ids: $boardId) {
+        id
+        name
+        workspace { id name }
+        columns { id title type }
+        items_page(limit: $limit) {
+          cursor
+          items { ${itemFields} }
+        }
+      }
+    }
+  `, { boardId: [summary.id], limit: itemLimit });
+
+  const boards = firstPage.boards;
+  if (!Array.isArray(boards) || !boards[0]) {
+    throw new Error(`Board ${summary.name} was not found or access is missing.`);
+  }
+
+  const board = boards[0] as ApiBoard;
+  const normalized = normalizeBoard(board);
+  let cursor = board.items_page?.cursor ?? null;
+
+  while (cursor) {
+    const nextPage = await queryWithRetry(api, `
+      query NextItems($cursor: String!, $limit: Int!) {
+        next_items_page(cursor: $cursor, limit: $limit) {
+          cursor
+          items { ${itemFields} }
+        }
+      }
+    `, { cursor, limit: itemLimit });
+
+    const next = nextPage.next_items_page as ApiItemsPage | undefined;
+    normalized.items.push(...(next?.items ?? []).map((item) => normalizeItem(item, columnMap(normalized.columns))));
+    cursor = next?.cursor ?? null;
+  }
+
+  return normalized;
+}
+
+export async function scanMondayAccount(api: MondayApi, options: MondayScanOptions = {}): Promise<DsarBoard[]> {
+  const boardLimit = options.boardLimit ?? 100;
+  const itemLimit = options.itemLimit ?? 500;
+  const maxBoardPages = options.maxBoardPages ?? 10;
+  const summaries = await fetchBoardSummaries(api, boardLimit, maxBoardPages);
+
+  const boards: DsarBoard[] = [];
+  for (const summary of summaries) {
+    boards.push(await fetchBoardItems(api, summary, itemLimit));
+  }
+
+  return boards;
+}
