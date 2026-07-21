@@ -142,6 +142,16 @@ input {
   gap: 8px;
 }
 
+.scope-note {
+  margin: 0;
+  padding: 10px;
+  border-left: 3px solid var(--accent-blue);
+  background: #f2f7fc;
+  color: var(--body-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .scope-list span {
   display: flex;
   align-items: center;
@@ -205,11 +215,40 @@ button:disabled {
 .mini-heading {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 7px;
   color: var(--muted-text);
   font-size: 12px;
   font-weight: 760;
   text-transform: uppercase;
+}
+
+.mini-heading span,
+.scan-progress {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.mini-heading button {
+  min-height: 28px;
+  padding: 4px 7px;
+  font-size: 11px;
+  text-transform: none;
+}
+
+.scan-progress {
+  display: grid;
+  gap: 6px;
+  color: var(--muted-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.scan-progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent-blue);
 }
 
 .history-list {

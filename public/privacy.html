@@ -20,7 +20,7 @@
   <body>
     <main>
       <h1>Privacy Policy</h1>
-      <p class="updated">Last updated: June 8, 2026</p>
+      <p class="updated">Last updated: July 21, 2026</p>
 
       <p>
         GDPR DSAR Locator is a read-only monday.com app operated by Radom UG. The app helps monday.com account owners
@@ -42,26 +42,40 @@
 
       <h2>Storage</h2>
       <p>
-        Generated reports may be retained in monday.com app storage as an audit trail. We do not store personal data in
-        an external customer database beyond the generated report artifact selected by the user.
+        The app retains up to 12 timestamped reports in the installed app instance's monday.com storage. A report can
+        contain the identifier searched, matching board and item names, short matching snippets, source locations, and
+        a manual review checklist. This storage is used only to let the user reopen recent evidence reports. The app has
+        no external customer database and sends no report content to Vercel.
+      </p>
+
+      <h2>Retention And Deletion</h2>
+      <p>
+        Users can delete all retained reports at any time with the Clear reports control. Reports are also replaced as
+        the 12-report limit is reached. When the app is uninstalled, deauthorized, or otherwise terminated, any retained
+        end-user data is deleted from monday.com app storage within 10 days. Radom UG does not retain an external copy.
       </p>
 
       <h2>Third Parties</h2>
       <p>
-        The app is hosted on Vercel and uses monday.com's API and SDK to operate inside monday.com. The app does not use
-        advertising trackers and does not sell personal data.
+        The frontend is hosted on Vercel and uses monday.com's API, SDK, and app storage to operate inside monday.com.
+        Vercel receives ordinary HTTPS request metadata needed to serve the static frontend, but search identifiers,
+        board content, and generated reports are processed client-side and are not sent to a Radom UG or Vercel API.
+        The app does not use advertising trackers and does not sell personal data.
       </p>
 
       <h2>Security</h2>
       <p>
         GDPR DSAR Locator requests read-only monday.com scopes. It does not request board write access and does not
-        perform erasure automatically.
+        perform erasure automatically. User and monday-supplied text is sanitized with DOMPurify before storage, React
+        encodes text rendered in the interface, and exported HTML is escaped before document generation. Connections
+        use HTTPS/TLS. Retained reports remain in monday.com app storage; Radom UG does not operate a separate database
+        for this app.
       </p>
 
       <h2>Contact</h2>
       <p>
         For privacy questions, support, or deletion requests, contact
-        <a href="mailto:support@konverter-pro.de">support@konverter-pro.de</a>.
+        <a href="mailto:arberlamce@radom.group">arberlamce@radom.group</a>.
       </p>
     </main>
   </body>

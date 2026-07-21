@@ -14,6 +14,10 @@
       h2 { margin-top: 28px; font-size: 20px; }
       p, li { color: var(--muted); }
       a { color: var(--blue); }
+      figure { margin: 20px 0 28px; }
+      img { display: block; width: 100%; border: 1px solid var(--line); border-radius: 8px; }
+      figcaption { margin-top: 8px; color: var(--muted); font-size: 13px; }
+      .note { padding: 12px 14px; border-left: 3px solid var(--blue); background: #f2f7ff; }
     </style>
   </head>
   <body>
@@ -26,11 +30,20 @@
 
       <h2>Run A Scan</h2>
       <ol>
-        <li>Install the app from the monday.com marketplace or review install link.</li>
-        <li>Open the app view inside monday.com.</li>
+        <li>Install the app from the monday.com marketplace or review install link. The installer must grant the listed read-only scopes.</li>
+        <li>Open the GDPR DSAR Locator board view inside monday.com.</li>
         <li>Enter a name, email address, phone number, or free-text identifier.</li>
-        <li>Run the scan and review the appearance map.</li>
+        <li>Run the scan, follow the board progress indicator, and review the appearance map.</li>
       </ol>
+      <p class="note">
+        A scan checks all workspaces and boards available to the app through the installing user's monday read
+        permissions. It cannot access external systems, another monday account, or boards that user cannot read.
+        Viewer users cannot run scans because monday does not provide API access to viewers.
+      </p>
+      <figure>
+        <img src="/how-to-dashboard.png" alt="GDPR DSAR Locator scan controls and report summary" />
+        <figcaption>Enter one identifier and track progress as the app scans accessible boards.</figcaption>
+      </figure>
 
       <h2>Export Evidence</h2>
       <ol>
@@ -38,6 +51,16 @@
         <li>Open the printable report for the timestamped evidence pack.</li>
         <li>Use the erasure checklist to manually review each location in monday.com.</li>
       </ol>
+      <figure>
+        <img src="/how-to-results.png" alt="GDPR DSAR Locator appearance map and manual review actions" />
+        <figcaption>Each match includes its monday location, source type, evidence snippet, and manual action.</figcaption>
+      </figure>
+
+      <h2>Report Retention</h2>
+      <p>
+        The app keeps up to 12 reports in monday app storage. Use Clear reports in the Report history section to delete
+        every retained report for the installed app instance.
+      </p>
 
       <h2>Permissions</h2>
       <p>

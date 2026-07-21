@@ -75,6 +75,13 @@ export type MondayScanOptions = {
   boardLimit?: number;
   itemLimit?: number;
   maxBoardPages?: number;
+  onProgress?: (progress: MondayScanProgress) => void;
+};
+
+export type MondayScanProgress = {
+  completed: number;
+  total: number;
+  boardName: string;
 };
 
 const columnValueFields = `
@@ -310,8 +317,10 @@ export async function scanMondayAccount(api: MondayApi, options: MondayScanOptio
   const summaries = await fetchBoardSummaries(api, boardLimit, maxBoardPages);
 
   const boards: DsarBoard[] = [];
-  for (const summary of summaries) {
+  for (const [index, summary] of summaries.entries()) {
+    options.onProgress?.({ completed: index, total: summaries.length, boardName: summary.name });
     boards.push(await fetchBoardItems(api, summary, itemLimit));
+    options.onProgress?.({ completed: index + 1, total: summaries.length, boardName: summary.name });
   }
 
   return boards;

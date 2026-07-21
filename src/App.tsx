@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Clock3, Database, Download, FileText, Link2, Search, ShieldCheck, TriangleAlert } from "lucide-react";
+import { Clock3, Database, Download, FileText, Link2, Search, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { downloadText, reportToCsv, reportToHtml } from "./dsar/report";
 import { scanBoards } from "./dsar/scanner";
 import type { DsarBoard, DsarHit, DsarReport } from "./dsar/types";
 import { fixtureBoards } from "./fixtures";
-import { scanMondayAccount } from "./monday/client";
+import { scanMondayAccount, type MondayScanProgress } from "./monday/client";
 import { createMondayRuntime, isEmbeddedInMonday, type MondayRuntime } from "./monday/runtime";
-import { loadJson, saveJson } from "./storage";
+import { deleteJson, loadJson, sanitizeText, saveJson } from "./storage";
 import "./App.css";
 
 const REPORTS_KEY = "dsar:reports:v1";
@@ -66,6 +66,8 @@ function App() {
   const [identifier, setIdentifier] = useState(defaultIdentifier);
   const [status, setStatus] = useState<RunStatus>("idle");
   const [message, setMessage] = useState(embedded ? "Connected mode" : "Fixture mode");
+  const [viewOnly, setViewOnly] = useState(false);
+  const [progress, setProgress] = useState<MondayScanProgress | null>(null);
   const [accountSlug, setAccountSlug] = useState<string | undefined>(embedded ? undefined : "radom-force");
   const [report, setReport] = useState<DsarReport | null>(null);
   const [history, setHistory] = useState<DsarReport[]>([]);
@@ -88,6 +90,13 @@ function App() {
         if (cancelled) return;
 
         setAccountSlug(accountSlugFromContext(context));
+        if (context.isViewOnly === true) {
+          setViewOnly(true);
+          setStatus("error");
+          setMessage("Viewers cannot run GDPR DSAR Locator because monday does not provide API access. Ask a member or admin to run the scan.");
+          return;
+        }
+
         setHistory(savedReports);
         setReport(savedReports[0] ?? null);
         setMessage("Ready");
@@ -113,11 +122,16 @@ function App() {
       return fixtureBoards;
     }
 
-    return scanMondayAccount(runtime.api);
+    return scanMondayAccount(runtime.api, {
+      onProgress: (nextProgress) => {
+        setProgress(nextProgress);
+        setMessage(`${nextProgress.completed} of ${nextProgress.total} boards scanned`);
+      }
+    });
   }
 
   async function handleScan() {
-    const query = identifier.trim();
+    const query = sanitizeText(identifier).trim().slice(0, 320);
     if (query.length < 3) {
       setStatus("error");
       setMessage("Enter an identifier with at least 3 characters.");
@@ -127,7 +141,11 @@ function App() {
     try {
       setStatus("loading");
       setMessage("Scanning boards");
+      setProgress(embedded ? null : { completed: 0, total: 1, boardName: "Fixture workspace" });
       const boards = await loadBoards();
+      if (!embedded) {
+        setProgress({ completed: 1, total: 1, boardName: "Fixture workspace" });
+      }
       const nextReport = scanBoards(boards, query);
       const nextHistory = retainReports(nextReport, history);
       setReport(nextReport);
@@ -136,6 +154,7 @@ function App() {
       const runtime = runtimeRef.current;
       if (embedded && runtime) {
         await saveJson(runtime.storage.instance, REPORTS_KEY, nextHistory);
+        void runtime.execute("valueCreatedForUser").catch(() => undefined);
       }
 
       setStatus("ready");
@@ -144,6 +163,18 @@ function App() {
       setStatus("error");
       setMessage(error instanceof Error ? error.message : "Scan failed.");
     }
+  }
+
+  async function handleClearReports() {
+    const runtime = runtimeRef.current;
+    if (embedded && runtime) {
+      await deleteJson(runtime.storage.instance, REPORTS_KEY);
+    }
+
+    setReport(null);
+    setHistory([]);
+    setStatus("idle");
+    setMessage("Reports cleared");
   }
 
   function handleCsvDownload() {
@@ -181,8 +212,14 @@ function App() {
               onChange={(event) => setIdentifier(event.target.value)}
               placeholder="name, email, phone"
               aria-label="Identifier"
+              maxLength={320}
+              disabled={viewOnly}
             />
           </label>
+
+          <p className="scope-note">
+            Scans all workspaces available to this app through the installing user&apos;s monday read permissions.
+          </p>
 
           <div className="scope-list" aria-label="Requested scopes">
             <span><ShieldCheck size={15} aria-hidden="true" /> boards:read</span>
@@ -190,15 +227,33 @@ function App() {
             <span><ShieldCheck size={15} aria-hidden="true" /> updates:read</span>
           </div>
 
-          <button type="button" className="primary-button" onClick={handleScan} disabled={status === "loading"}>
+          <button type="button" className="primary-button" onClick={handleScan} disabled={status === "loading" || viewOnly}>
             <Search size={16} aria-hidden="true" />
             {status === "loading" ? "Scanning" : "Run scan"}
           </button>
 
+          {progress && progress.total > 0 && (
+            <div className="scan-progress">
+              <progress
+                value={progress.completed}
+                max={progress.total}
+                aria-label="Scan progress"
+                aria-valuemin={0}
+                aria-valuemax={progress.total}
+                aria-valuenow={progress.completed}
+              />
+              <span>{progress.completed} of {progress.total} boards scanned</span>
+            </div>
+          )}
+
           <div className="history-block">
             <div className="mini-heading">
-              <Clock3 size={15} aria-hidden="true" />
-              <span>Report history</span>
+              <span><Clock3 size={15} aria-hidden="true" /> Report history</span>
+              {history.length > 0 && (
+                <button type="button" onClick={() => void handleClearReports()} aria-label="Clear reports">
+                  <Trash2 size={14} aria-hidden="true" /> Clear
+                </button>
+              )}
             </div>
             {history.length === 0 ? (
               <p className="empty-state">No retained reports.</p>

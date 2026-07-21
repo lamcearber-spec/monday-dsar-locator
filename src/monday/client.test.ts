@@ -4,6 +4,7 @@ import { scanMondayAccount, type MondayApi } from "./client";
 describe("scanMondayAccount", () => {
   it("paginates boards and items using read-only monday query shapes", async () => {
     const queries: string[] = [];
+    const progress: Array<{ completed: number; total: number; boardName: string }> = [];
     const responses = [
       {
         data: {
@@ -79,7 +80,12 @@ describe("scanMondayAccount", () => {
       return next;
     };
 
-    const boards = await scanMondayAccount(api, { boardLimit: 100, itemLimit: 500, maxBoardPages: 1 });
+    const boards = await scanMondayAccount(api, {
+      boardLimit: 100,
+      itemLimit: 500,
+      maxBoardPages: 1,
+      onProgress: (next) => progress.push(next)
+    });
     const joinedQueries = queries.join("\n");
 
     expect(boards[0].items).toHaveLength(2);
@@ -89,5 +95,9 @@ describe("scanMondayAccount", () => {
     expect(joinedQueries).toContain("... on MirrorValue");
     expect(joinedQueries).toContain("... on BoardRelationValue");
     expect(joinedQueries).not.toContain("workspace");
+    expect(progress).toEqual([
+      { completed: 0, total: 1, boardName: "Requests" },
+      { completed: 1, total: 1, boardName: "Requests" }
+    ]);
   });
 });

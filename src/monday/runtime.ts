@@ -4,6 +4,7 @@ import type { MondayStorageLike } from "../storage";
 
 export type MondayRuntime = {
   api: MondayApi;
+  execute(type: "valueCreatedForUser"): Promise<unknown>;
   get(key: "context"): Promise<{ data: Record<string, unknown> }>;
   storage: {
     instance: MondayStorageLike;

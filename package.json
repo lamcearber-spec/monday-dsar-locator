@@ -31,6 +31,7 @@
   },
   "dependencies": {
     "@vibe/core": "^4.2.4",
+    "dompurify": "^3.4.12",
     "lucide-react": "^1.17.0",
     "monday-sdk-js": "^0.5.8",
     "react": "^19.2.7",
