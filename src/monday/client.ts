@@ -136,11 +136,16 @@ function isRetryable(error: unknown): boolean {
     return false;
   }
 
-  return /rate|complexity|cursor|timeout|temporar/i.test(error.message);
+  return /rate|cursor|timeout|temporar/i.test(error.message);
+}
+
+function shouldReducePageSize(error: unknown): boolean {
+  return error instanceof Error
+    && /complexity|budget|request timed out|gateway timeout|graphql validation errors?/i.test(error.message);
 }
 
 async function pause(ms: number): Promise<void> {
-  await new Promise((resolve) => window.setTimeout(resolve, ms));
+  await new Promise((resolve) => globalThis.setTimeout(resolve, ms));
 }
 
 async function queryWithRetry(
@@ -161,6 +166,30 @@ async function queryWithRetry(
 
       attempt += 1;
       await pause(500 * attempt);
+    }
+  }
+}
+
+async function queryWithAdaptiveLimit(
+  api: MondayApi,
+  query: string,
+  variables: Record<string, unknown>,
+  initialLimit: number
+): Promise<{ data: Record<string, unknown>; limit: number }> {
+  let limit = initialLimit;
+
+  while (true) {
+    try {
+      return {
+        data: await queryWithRetry(api, query, { ...variables, limit }),
+        limit
+      };
+    } catch (error) {
+      if (!shouldReducePageSize(error) || limit <= 25) {
+        throw error;
+      }
+
+      limit = Math.max(25, Math.floor(limit / 2));
     }
   }
 }
@@ -242,6 +271,7 @@ function normalizeBoard(board: ApiBoard): DsarBoard {
 
 async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardPages: number): Promise<ApiBoardSummary[]> {
   const summaries: ApiBoardSummary[] = [];
+  const seenBoardIds = new Set<string>();
 
   for (let page = 1; page <= maxBoardPages; page += 1) {
     const data = await queryWithRetry(api, `
@@ -259,7 +289,20 @@ async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardP
       break;
     }
 
-    summaries.push(...(boards as ApiBoardSummary[]));
+    const newBoards = (boards as ApiBoardSummary[]).filter((board) => {
+      if (seenBoardIds.has(board.id)) {
+        return false;
+      }
+
+      seenBoardIds.add(board.id);
+      return true;
+    });
+    summaries.push(...newBoards);
+
+    if (newBoards.length === 0) {
+      break;
+    }
+
     if (boards.length < boardLimit) {
       break;
     }
@@ -269,7 +312,7 @@ async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardP
 }
 
 async function fetchBoardItems(api: MondayApi, summary: ApiBoardSummary, itemLimit: number): Promise<DsarBoard> {
-  const firstPage = await queryWithRetry(api, `
+  const firstResult = await queryWithAdaptiveLimit(api, `
     query BoardItems($boardId: [ID!]!, $limit: Int!) {
       boards(ids: $boardId) {
         id
@@ -281,7 +324,9 @@ async function fetchBoardItems(api: MondayApi, summary: ApiBoardSummary, itemLim
         }
       }
     }
-  `, { boardId: [summary.id], limit: itemLimit });
+  `, { boardId: [summary.id] }, itemLimit);
+  const firstPage = firstResult.data;
+  let pageLimit = firstResult.limit;
 
   const boards = firstPage.boards;
   if (!Array.isArray(boards) || !boards[0]) {
@@ -293,14 +338,16 @@ async function fetchBoardItems(api: MondayApi, summary: ApiBoardSummary, itemLim
   let cursor = board.items_page?.cursor ?? null;
 
   while (cursor) {
-    const nextPage = await queryWithRetry(api, `
+    const nextResult = await queryWithAdaptiveLimit(api, `
       query NextItems($cursor: String!, $limit: Int!) {
         next_items_page(cursor: $cursor, limit: $limit) {
           cursor
           items { ${itemFields} }
         }
       }
-    `, { cursor, limit: itemLimit });
+    `, { cursor }, pageLimit);
+    const nextPage = nextResult.data;
+    pageLimit = nextResult.limit;
 
     const next = nextPage.next_items_page as ApiItemsPage | undefined;
     normalized.items.push(...(next?.items ?? []).map((item) => normalizeItem(item, columnMap(normalized.columns))));
@@ -311,9 +358,11 @@ async function fetchBoardItems(api: MondayApi, summary: ApiBoardSummary, itemLim
 }
 
 export async function scanMondayAccount(api: MondayApi, options: MondayScanOptions = {}): Promise<DsarBoard[]> {
-  const boardLimit = options.boardLimit ?? 100;
-  const itemLimit = options.itemLimit ?? 500;
-  const maxBoardPages = options.maxBoardPages ?? 10;
+  const boardLimit = Math.min(100, Math.max(1, options.boardLimit ?? 100));
+  const itemLimit = Math.min(500, Math.max(1, options.itemLimit ?? 500));
+  const maxBoardPages = options.maxBoardPages === undefined
+    ? Number.POSITIVE_INFINITY
+    : Math.max(1, options.maxBoardPages);
   const summaries = await fetchBoardSummaries(api, boardLimit, maxBoardPages);
 
   const boards: DsarBoard[] = [];

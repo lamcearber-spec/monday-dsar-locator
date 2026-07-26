@@ -100,4 +100,123 @@ describe("scanMondayAccount", () => {
       { completed: 1, total: 1, boardName: "Requests" }
     ]);
   });
+
+  it("continues board pagination past 1,000 boards", async () => {
+    const requestedPages: number[] = [];
+
+    const api: MondayApi = async (query, options) => {
+      const variables = options?.variables ?? {};
+
+      if (query.includes("BoardSummaries")) {
+        const page = Number(variables.page);
+        requestedPages.push(page);
+        return page <= 11
+          ? {
+              data: {
+                boards: [{ id: `b${page}`, name: `Board ${page}`, columns: [] }]
+              }
+            }
+          : { data: { boards: [] } };
+      }
+
+      const boardId = Array.isArray(variables.boardId) ? String(variables.boardId[0]) : "";
+      return {
+        data: {
+          boards: [{
+            id: boardId,
+            name: `Board ${boardId.slice(1)}`,
+            columns: [],
+            items_page: { cursor: null, items: [] }
+          }]
+        }
+      };
+    };
+
+    const boards = await scanMondayAccount(api, { boardLimit: 1 });
+
+    expect(boards).toHaveLength(11);
+    expect(requestedPages).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  });
+
+  it("reduces item page size after a complexity error", async () => {
+    const requestedItemLimits: number[] = [];
+    let summaryLoaded = false;
+
+    const api: MondayApi = async (query, options) => {
+      const variables = options?.variables ?? {};
+
+      if (query.includes("BoardSummaries")) {
+        if (summaryLoaded) {
+          return { data: { boards: [] } };
+        }
+        summaryLoaded = true;
+        return { data: { boards: [{ id: "b1", name: "Large board", columns: [] }] } };
+      }
+
+      if (query.includes("BoardItems")) {
+        const limit = Number(variables.limit);
+        requestedItemLimits.push(limit);
+        if (limit === 500) {
+          return { errors: [{ message: "Query complexity exceeded the allowed budget" }] };
+        }
+
+        return {
+          data: {
+            boards: [{
+              id: "b1",
+              name: "Large board",
+              columns: [],
+              items_page: { cursor: null, items: [] }
+            }]
+          }
+        };
+      }
+
+      throw new Error("Unexpected monday query");
+    };
+
+    await expect(scanMondayAccount(api)).resolves.toHaveLength(1);
+    expect(requestedItemLimits).toEqual([500, 250]);
+  });
+
+  it("reduces item page size when the SDK wraps an API timeout as a validation error", async () => {
+    const requestedItemLimits: number[] = [];
+    let summaryLoaded = false;
+
+    const api: MondayApi = async (query, options) => {
+      const variables = options?.variables ?? {};
+
+      if (query.includes("BoardSummaries")) {
+        if (summaryLoaded) {
+          return { data: { boards: [] } };
+        }
+        summaryLoaded = true;
+        return { data: { boards: [{ id: "b1", name: "Slow board", columns: [] }] } };
+      }
+
+      if (query.includes("BoardItems")) {
+        const limit = Number(variables.limit);
+        requestedItemLimits.push(limit);
+        if (limit === 500) {
+          throw new Error("Graphql validation errors");
+        }
+
+        return {
+          data: {
+            boards: [{
+              id: "b1",
+              name: "Slow board",
+              columns: [],
+              items_page: { cursor: null, items: [] }
+            }]
+          }
+        };
+      }
+
+      throw new Error("Unexpected monday query");
+    };
+
+    await expect(scanMondayAccount(api)).resolves.toHaveLength(1);
+    expect(requestedItemLimits).toEqual([500, 250]);
+  });
 });

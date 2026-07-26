@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GDPR DSAR Locator reviewer evidence</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        color: #17222f;
+        background: #eef2f6;
+        font-family: Inter, Arial, sans-serif;
+      }
+      .page {
+        display: none;
+        width: 1920px;
+        height: 1080px;
+        padding: 64px 72px;
+        overflow: hidden;
+      }
+      .page.active { display: block; }
+      header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        margin-bottom: 34px;
+      }
+      .eyebrow {
+        margin: 0 0 10px;
+        color: #087f5b;
+        font-size: 22px;
+        font-weight: 800;
+        text-transform: uppercase;
+      }
+      h1 {
+        max-width: 1180px;
+        margin: 0;
+        font-size: 54px;
+        line-height: 1.08;
+        letter-spacing: 0;
+      }
+      .stamp {
+        border: 2px solid #087f5b;
+        color: #087f5b;
+        padding: 12px 16px;
+        font-size: 20px;
+        font-weight: 800;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 0.86fr 1.14fr;
+        gap: 28px;
+      }
+      .panel {
+        min-height: 790px;
+        border: 1px solid #cbd4dd;
+        border-radius: 8px;
+        background: #ffffff;
+        padding: 32px;
+      }
+      h2 {
+        margin: 0 0 22px;
+        font-size: 30px;
+        letter-spacing: 0;
+      }
+      .facts {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+        margin-bottom: 28px;
+      }
+      .fact {
+        min-height: 112px;
+        border-left: 5px solid #087f5b;
+        background: #edf8f4;
+        padding: 16px 18px;
+      }
+      .fact span {
+        display: block;
+        margin-bottom: 8px;
+        color: #486274;
+        font-size: 18px;
+        font-weight: 700;
+      }
+      .fact strong {
+        display: block;
+        font-size: 24px;
+        line-height: 1.25;
+      }
+      ul {
+        margin: 0;
+        padding-left: 25px;
+        font-size: 22px;
+        line-height: 1.55;
+      }
+      li + li { margin-top: 8px; }
+      .not-stored {
+        margin-top: 24px;
+        border: 1px solid #d98a1a;
+        background: #fff7e8;
+        padding: 18px 20px;
+        font-size: 20px;
+        line-height: 1.45;
+      }
+      pre {
+        margin: 0;
+        border-radius: 7px;
+        background: #18212b;
+        color: #eef5fb;
+        padding: 26px;
+        overflow: hidden;
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 19px;
+        line-height: 1.46;
+        white-space: pre-wrap;
+      }
+      .code-label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 14px;
+        color: #486274;
+        font-size: 18px;
+        font-weight: 700;
+      }
+      .callout {
+        margin-top: 18px;
+        border-left: 5px solid #2563eb;
+        background: #edf4ff;
+        padding: 17px 20px;
+        font-size: 20px;
+        line-height: 1.4;
+      }
+      .validation .grid { grid-template-columns: 1fr 1fr; }
+      .validation .panel { min-height: 790px; }
+      .validation pre { font-size: 15px; line-height: 1.28; }
+      .step {
+        display: flex;
+        gap: 18px;
+        align-items: flex-start;
+        margin-bottom: 18px;
+        font-size: 22px;
+        line-height: 1.42;
+      }
+      .step strong {
+        display: grid;
+        flex: 0 0 42px;
+        width: 42px;
+        height: 42px;
+        place-items: center;
+        border-radius: 50%;
+        background: #087f5b;
+        color: #ffffff;
+      }
+      .step p { margin: 4px 0 0; }
+      code {
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 0.92em;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="storage" class="page">
+      <header>
+        <div>
+          <p class="eyebrow">Marketplace reviewer evidence</p>
+          <h1>Exact data retained in app storage</h1>
+        </div>
+        <div class="stamp">READ-ONLY APP</div>
+      </header>
+      <div class="grid">
+        <section class="panel">
+          <h2>Storage contract</h2>
+          <div class="facts">
+            <div class="fact"><span>Location</span><strong>monday.storage.instance</strong></div>
+            <div class="fact"><span>Storage key</span><strong>dsar:reports:v1</strong></div>
+            <div class="fact"><span>Retention</span><strong>Maximum 12 reports</strong></div>
+            <div class="fact"><span>User control</span><strong>Clear reports deletes the key</strong></div>
+          </div>
+          <ul>
+            <li>Search identifier entered by the user</li>
+            <li>Report ID and generation timestamp</li>
+            <li>Board, item, subitem, group, column, and update locations</li>
+            <li>Short matched-value snippets and source type</li>
+            <li>Summary counts and manual review actions</li>
+          </ul>
+          <div class="not-stored">
+            <strong>Not stored:</strong> credentials, tokens, API keys, full board exports, files, or any external database copy.
+          </div>
+        </section>
+        <section class="panel">
+          <div class="code-label">
+            <span>Sanitized fixture example</span>
+            <span>JSON shape written by saveJson(...)</span>
+          </div>
+          <pre>[
+  {
+    "id": "dsar-2026-07-26-example",
+    "query": "data.subject@example.com",
+    "generatedAt": "2026-07-26T16:00:00.000Z",
+    "summary": {
+      "boardsScanned": 1,
+      "itemsScanned": 2,
+      "hits": 1,
+      "mirrorOrRelationHits": 0
+    },
+    "hits": [
+      {
+        "boardName": "Privacy Requests",
+        "groupTitle": "Open",
+        "itemName": "Request 1042",
+        "columnTitle": "Contact",
+        "sourceKind": "column",
+        "valueSnippet": "data.subject@example.com",
+        "manualAction": "Review this location"
+      }
+    ]
+  }
+]</pre>
+          <div class="callout">
+            The app has no Radom UG backend. Data is sanitized recursively, serialized, and written only to the installed app instance.
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <main id="sanitization" class="page validation">
+      <header>
+        <div>
+          <p class="eyebrow">Marketplace reviewer evidence</p>
+          <h1>Input validation and pre-storage sanitization</h1>
+        </div>
+        <div class="stamp">DOMPURIFY</div>
+      </header>
+      <div class="grid">
+        <section class="panel">
+          <h2>User input gate</h2>
+          <pre>const query = sanitizeText(identifier)
+  .trim()
+  .slice(0, 320);
+
+if (query.length &lt; 3) {
+  setStatus("error");
+  setMessage(
+    "Enter an identifier with at least 3 characters."
+  );
+  return;
+}</pre>
+          <div class="callout">
+            The identifier is stripped of markup/control characters, trimmed, limited to 320 characters, and rejected below 3 characters before any API scan.
+          </div>
+        </section>
+        <section class="panel">
+          <h2>Recursive storage gate</h2>
+          <pre>export function sanitizeText(value: string) {
+  return Array.from(
+    DOMPurify.sanitize(value, {
+      ALLOWED_TAGS: [],
+      ALLOWED_ATTR: []
+    })
+  ).filter(isAllowedCharacter).join("");
+}
+
+function sanitizeForStorage(value: unknown): unknown {
+  if (typeof value === "string")
+    return sanitizeText(value);
+
+  if (Array.isArray(value))
+    return value.map(sanitizeForStorage);
+
+  if (value &amp;&amp; typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, nested]) =&gt;
+        [key, sanitizeForStorage(nested)]
+      )
+    );
+  }
+
+  return value;
+}
+
+await storage.setItem(
+  key,
+  JSON.stringify(sanitizeForStorage(value))
+);</pre>
+          <div class="callout">
+            Every nested string is sanitized immediately before serialization and storage, including board names, item names, snippets, and manual-action text.
+          </div>
+        </section>
+      </div>
+    </main>
+    <script>
+      const selected = location.hash === "#sanitization" ? "sanitization" : "storage";
+      document.getElementById(selected).classList.add("active");
+    </script>
+  </body>
+</html>

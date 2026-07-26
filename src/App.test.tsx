@@ -50,16 +50,26 @@ describe("App", () => {
     expect(screen.getAllByText("maria@example.com").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/CRM Mirror/).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "CSV" })).toBeEnabled();
-    expect(screen.getByText(/all workspaces available to this app/i)).toBeInTheDocument();
+    expect(screen.getByText(/all boards in every workspace/i)).toBeInTheDocument();
   });
 
   it("blocks viewer users with a descriptive monday API message", async () => {
     runtimeState.embedded = true;
-    runtimeState.runtime = createRuntime({ isViewOnly: true });
+    runtimeState.runtime = createRuntime({ user: { isViewOnly: true, isGuest: false } });
 
     render(<App />);
 
     expect(await screen.findByText(/viewers cannot run gdpr dsar locator/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run scan" })).toBeDisabled();
+  });
+
+  it("blocks guest users with a descriptive monday API message", async () => {
+    runtimeState.embedded = true;
+    runtimeState.runtime = createRuntime({ user: { isViewOnly: false, isGuest: true } });
+
+    render(<App />);
+
+    expect(await screen.findByText(/guests cannot run gdpr dsar locator/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run scan" })).toBeDisabled();
   });
 

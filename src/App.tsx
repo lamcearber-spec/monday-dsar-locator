@@ -23,6 +23,27 @@ function accountSlugFromContext(context: Record<string, unknown>): string | unde
   return undefined;
 }
 
+function userAccessFromContext(context: Record<string, unknown>): "member" | "guest" | "viewer" {
+  const user = context.user;
+  if (user && typeof user === "object") {
+    if ("isViewOnly" in user && user.isViewOnly === true) {
+      return "viewer";
+    }
+    if ("isGuest" in user && user.isGuest === true) {
+      return "guest";
+    }
+  }
+
+  if (context.isViewOnly === true) {
+    return "viewer";
+  }
+  if (context.isGuest === true) {
+    return "guest";
+  }
+
+  return "member";
+}
+
 function sourceLabel(hit: DsarHit): string {
   if (hit.sourceKind === "mirror") return "Mirror";
   if (hit.sourceKind === "relation") return "Connect";
@@ -66,7 +87,7 @@ function App() {
   const [identifier, setIdentifier] = useState(defaultIdentifier);
   const [status, setStatus] = useState<RunStatus>("idle");
   const [message, setMessage] = useState(embedded ? "Connected mode" : "Fixture mode");
-  const [viewOnly, setViewOnly] = useState(false);
+  const [accessRestricted, setAccessRestricted] = useState(false);
   const [progress, setProgress] = useState<MondayScanProgress | null>(null);
   const [accountSlug, setAccountSlug] = useState<string | undefined>(embedded ? undefined : "radom-force");
   const [report, setReport] = useState<DsarReport | null>(null);
@@ -90,10 +111,17 @@ function App() {
         if (cancelled) return;
 
         setAccountSlug(accountSlugFromContext(context));
-        if (context.isViewOnly === true) {
-          setViewOnly(true);
+        const userAccess = userAccessFromContext(context);
+        if (userAccess === "viewer") {
+          setAccessRestricted(true);
           setStatus("error");
           setMessage("Viewers cannot run GDPR DSAR Locator because monday does not provide API access. Ask a member or admin to run the scan.");
+          return;
+        }
+        if (userAccess === "guest") {
+          setAccessRestricted(true);
+          setStatus("error");
+          setMessage("Guests cannot run GDPR DSAR Locator because account-wide scanning is available only to members and admins.");
           return;
         }
 
@@ -213,12 +241,12 @@ function App() {
               placeholder="name, email, phone"
               aria-label="Identifier"
               maxLength={320}
-              disabled={viewOnly}
+              disabled={accessRestricted}
             />
           </label>
 
           <p className="scope-note">
-            Scans all workspaces available to this app through the installing user&apos;s monday read permissions.
+            Every scan covers all boards in every workspace the current member or admin can access. It is not limited to this board or workspace.
           </p>
 
           <div className="scope-list" aria-label="Requested scopes">
@@ -227,7 +255,7 @@ function App() {
             <span><ShieldCheck size={15} aria-hidden="true" /> updates:read</span>
           </div>
 
-          <button type="button" className="primary-button" onClick={handleScan} disabled={status === "loading" || viewOnly}>
+          <button type="button" className="primary-button" onClick={handleScan} disabled={status === "loading" || accessRestricted}>
             <Search size={16} aria-hidden="true" />
             {status === "loading" ? "Scanning" : "Run scan"}
           </button>
