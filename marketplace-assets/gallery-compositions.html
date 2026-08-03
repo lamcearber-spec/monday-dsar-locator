@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GDPR DSAR Locator marketplace gallery</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: #dfe3e8; font-family: Inter, Arial, sans-serif; color: #17233c; }
+      body { display: grid; gap: 24px; padding: 24px; }
+      .slide {
+        position: relative;
+        width: 1920px;
+        height: 960px;
+        overflow: hidden;
+        background: #f5f7fb;
+      }
+      .slide::after {
+        content: "";
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 12px;
+        background: #0073ea;
+      }
+      .brand {
+        position: absolute;
+        top: 58px;
+        left: 72px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-size: 22px;
+        font-weight: 750;
+      }
+      .brand-mark {
+        display: grid;
+        place-items: center;
+        width: 42px;
+        height: 42px;
+        border: 2px solid #0073ea;
+        color: #0073ea;
+        font-size: 22px;
+        font-weight: 800;
+      }
+      .copy {
+        position: absolute;
+        z-index: 2;
+        left: 72px;
+        top: 214px;
+        width: 640px;
+      }
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        min-height: 42px;
+        padding: 0 16px;
+        border: 1px solid #a8d9c1;
+        background: #e9f7ef;
+        color: #087648;
+        font-size: 20px;
+        font-weight: 750;
+        text-transform: uppercase;
+      }
+      h1 {
+        margin: 28px 0 24px;
+        font-size: 66px;
+        line-height: 1.05;
+        letter-spacing: 0;
+      }
+      .supporting {
+        margin: 0;
+        width: 580px;
+        color: #46536d;
+        font-size: 30px;
+        line-height: 1.35;
+      }
+      .benefit-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 36px;
+      }
+      .benefit-row span {
+        padding: 12px 16px;
+        border: 1px solid #cbd4e1;
+        background: #ffffff;
+        color: #26344f;
+        font-size: 20px;
+        font-weight: 700;
+      }
+      .visual {
+        position: absolute;
+        z-index: 1;
+        top: 116px;
+        right: -54px;
+        width: 1110px;
+        height: 742px;
+        overflow: hidden;
+        border: 1px solid #cbd4e1;
+        background: #ffffff;
+        box-shadow: 0 28px 70px rgba(23, 35, 60, 0.16);
+      }
+      .visual::before {
+        content: "";
+        position: absolute;
+        z-index: 3;
+        inset: 0;
+        pointer-events: none;
+        box-shadow: inset 0 0 0 1px rgba(23, 35, 60, 0.08);
+      }
+      .visual img {
+        position: absolute;
+        width: 1776px;
+        height: auto;
+        max-width: none;
+      }
+      .visual--scan img { left: -215px; top: -58px; }
+      .visual--matches img { left: -632px; top: -160px; width: 1900px; }
+      .visual--evidence img { left: -545px; top: -42px; width: 1830px; }
+      .visual--scope img { left: -168px; top: -32px; width: 1830px; }
+      .callout {
+        position: absolute;
+        z-index: 4;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 15px 18px;
+        border-left: 6px solid #00a86b;
+        background: #ffffff;
+        box-shadow: 0 12px 34px rgba(23, 35, 60, 0.18);
+        font-size: 20px;
+        font-weight: 750;
+      }
+      .callout--one { right: 80px; bottom: 68px; }
+      .callout--two { right: 80px; bottom: 68px; }
+      .callout--three { right: 80px; bottom: 68px; }
+      .callout--four { right: 80px; bottom: 68px; }
+      .slide--green::after { background: #00a86b; }
+      .slide--green .brand-mark { border-color: #00a86b; color: #087648; }
+      .slide--green .eyebrow { border-color: #bfd2ef; background: #edf4ff; color: #075db7; }
+      .slide--charcoal { background: #eef1f4; }
+      .slide--charcoal::after { background: #17233c; }
+      .slide--charcoal .brand-mark { border-color: #17233c; color: #17233c; }
+      .slide--charcoal .eyebrow { border-color: #bfd2ef; background: #edf4ff; color: #075db7; }
+      .slide--final { background: #f1f7f4; }
+      .slide--final::after { background: #0073ea; }
+    </style>
+  </head>
+  <body>
+    <section class="slide" id="gallery-1">
+      <div class="brand"><span class="brand-mark">G</span> GDPR DSAR Locator</div>
+      <div class="copy">
+        <span class="eyebrow">Account-wide discovery</span>
+        <h1>Find personal data across every workspace</h1>
+        <p class="supporting">Search by name, email, or phone and scan every board the current member can access.</p>
+        <div class="benefit-row"><span>Read-only</span><span>All accessible boards</span><span>One search</span></div>
+      </div>
+      <div class="visual visual--scan">
+        <img src="gdpr-dsar-locator-gallery-2-results.png" alt="GDPR DSAR Locator scan results" />
+      </div>
+      <div class="callout callout--one">4 appearances mapped in seconds</div>
+    </section>
+
+    <section class="slide slide--green" id="gallery-2">
+      <div class="brand"><span class="brand-mark">G</span> GDPR DSAR Locator</div>
+      <div class="copy">
+        <span class="eyebrow">Complete location map</span>
+        <h1>Trace mirrors, subitems, and linked records</h1>
+        <p class="supporting">See the exact board, item, column, and source record behind every match.</p>
+        <div class="benefit-row"><span>Mirror columns</span><span>Connect boards</span><span>Updates</span></div>
+      </div>
+      <div class="visual visual--matches">
+        <img src="gdpr-dsar-locator-gallery-2-results.png" alt="Focused match list showing linked records" />
+      </div>
+      <div class="callout callout--two">Manual action for every location</div>
+    </section>
+
+    <section class="slide slide--charcoal" id="gallery-3">
+      <div class="brand"><span class="brand-mark">G</span> GDPR DSAR Locator</div>
+      <div class="copy">
+        <span class="eyebrow">Audit-ready evidence</span>
+        <h1>Build a defensible DSAR evidence trail</h1>
+        <p class="supporting">Export CSV or printable reports and retain a clear history of completed searches.</p>
+        <div class="benefit-row"><span>CSV export</span><span>Printable report</span><span>Report history</span></div>
+      </div>
+      <div class="visual visual--evidence">
+        <img src="gdpr-dsar-locator-gallery-2-results.png" alt="Evidence pack and export actions" />
+      </div>
+      <div class="callout callout--three">Evidence your team can review</div>
+    </section>
+
+    <section class="slide slide--final" id="gallery-4">
+      <div class="brand"><span class="brand-mark">G</span> GDPR DSAR Locator</div>
+      <div class="copy">
+        <span class="eyebrow">Safe by design</span>
+        <h1>Review every hit without changing board data</h1>
+        <p class="supporting">A read-only workflow for members and admins, with explicit scope and manual erasure guidance.</p>
+        <div class="benefit-row"><span>No automatic deletion</span><span>Clear scope</span><span>Controlled reports</span></div>
+      </div>
+      <div class="visual visual--scope">
+        <img src="gdpr-dsar-locator-gallery-2-results.png" alt="Read-only scan controls and scope" />
+      </div>
+      <div class="callout callout--four">Read-only across monday</div>
+    </section>
+  </body>
+</html>

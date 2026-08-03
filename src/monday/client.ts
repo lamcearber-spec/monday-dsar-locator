@@ -141,7 +141,7 @@ function isRetryable(error: unknown): boolean {
 
 function shouldReducePageSize(error: unknown): boolean {
   return error instanceof Error
-    && /complexity|budget|request timed out|gateway timeout|graphql validation errors?/i.test(error.message);
+    && /complexity|budget|request timed out|gateway timeout|internal server error|dependencyunreachable|graphql validation errors?/i.test(error.message);
 }
 
 async function pause(ms: number): Promise<void> {
@@ -272,17 +272,19 @@ function normalizeBoard(board: ApiBoard): DsarBoard {
 async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardPages: number): Promise<ApiBoardSummary[]> {
   const summaries: ApiBoardSummary[] = [];
   const seenBoardIds = new Set<string>();
+  let pageLimit = boardLimit;
 
   for (let page = 1; page <= maxBoardPages; page += 1) {
-    const data = await queryWithRetry(api, `
+    const result = await queryWithAdaptiveLimit(api, `
       query BoardSummaries($limit: Int!, $page: Int!) {
         boards(limit: $limit, page: $page) {
           id
           name
-          columns { id title type }
         }
       }
-    `, { limit: boardLimit, page });
+    `, { page }, pageLimit);
+    const data = result.data;
+    pageLimit = result.limit;
 
     const boards = data.boards;
     if (!Array.isArray(boards) || boards.length === 0) {
@@ -303,7 +305,7 @@ async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardP
       break;
     }
 
-    if (boards.length < boardLimit) {
+    if (boards.length < pageLimit) {
       break;
     }
   }

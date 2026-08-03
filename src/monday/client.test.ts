@@ -138,6 +138,45 @@ describe("scanMondayAccount", () => {
     expect(requestedPages).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   });
 
+  it("keeps board discovery lightweight and reduces the page after monday internal errors", async () => {
+    const requestedLimits: number[] = [];
+    const summaryQueries: string[] = [];
+
+    const api: MondayApi = async (query, options) => {
+      const variables = options?.variables ?? {};
+
+      if (query.includes("BoardSummaries")) {
+        const limit = Number(variables.limit);
+        const page = Number(variables.page);
+        requestedLimits.push(limit);
+        summaryQueries.push(query);
+
+        if (limit === 100) {
+          return { errors: [{ message: "Internal Server Error" }] };
+        }
+
+        return page === 1
+          ? { data: { boards: [{ id: "b1", name: "Reviewer workspace" }] } }
+          : { data: { boards: [] } };
+      }
+
+      return {
+        data: {
+          boards: [{
+            id: "b1",
+            name: "Reviewer workspace",
+            columns: [],
+            items_page: { cursor: null, items: [] }
+          }]
+        }
+      };
+    };
+
+    await expect(scanMondayAccount(api, { boardLimit: 100 })).resolves.toHaveLength(1);
+    expect(requestedLimits).toEqual([100, 50]);
+    expect(summaryQueries.every((query) => !query.includes("columns"))).toBe(true);
+  });
+
   it("reduces item page size after a complexity error", async () => {
     const requestedItemLimits: number[] = [];
     let summaryLoaded = false;
