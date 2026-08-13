@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scanMondayAccount, type MondayApi } from "./client";
+import { scanMondayAccount, type MondayApi, type MondayScanLogEntry } from "./client";
 
 describe("scanMondayAccount", () => {
   it("paginates boards and items using read-only monday query shapes", async () => {
@@ -141,6 +141,7 @@ describe("scanMondayAccount", () => {
   it("keeps board discovery lightweight and reduces the page after monday internal errors", async () => {
     const requestedLimits: number[] = [];
     const summaryQueries: string[] = [];
+    const logs: MondayScanLogEntry[] = [];
 
     const api: MondayApi = async (query, options) => {
       const variables = options?.variables ?? {};
@@ -172,9 +173,25 @@ describe("scanMondayAccount", () => {
       };
     };
 
-    await expect(scanMondayAccount(api, { boardLimit: 100 })).resolves.toHaveLength(1);
+    await expect(scanMondayAccount(api, {
+      boardLimit: 100,
+      onLog: (entry) => logs.push(entry)
+    })).resolves.toHaveLength(1);
     expect(requestedLimits).toEqual([100, 50]);
     expect(summaryQueries.every((query) => !query.includes("columns"))).toBe(true);
+    expect(logs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: "scan", level: "info", message: "Scan started" }),
+      expect.objectContaining({
+        stage: "board-discovery",
+        level: "warning",
+        message: "Reduced page size after monday API error",
+        details: expect.objectContaining({ previousLimit: 100, nextLimit: 50, page: 1 })
+      }),
+      expect.objectContaining({ stage: "board-discovery", message: "Board discovery completed" }),
+      expect.objectContaining({ stage: "board-items", message: "Board loaded" }),
+      expect.objectContaining({ stage: "scan", level: "success", message: "Scan completed" })
+    ]));
+    expect(JSON.stringify(logs)).not.toContain("Reviewer workspace");
   });
 
   it("reduces item page size after a complexity error", async () => {

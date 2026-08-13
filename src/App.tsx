@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Clock3, Database, Download, FileText, Link2, Search, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Clock3, Copy, Database, Download, FileText, Link2, ScrollText, Search, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { downloadText, reportToCsv, reportToHtml } from "./dsar/report";
 import { scanBoards } from "./dsar/scanner";
 import type { DsarBoard, DsarHit, DsarReport } from "./dsar/types";
 import { fixtureBoards } from "./fixtures";
-import { scanMondayAccount, type MondayScanProgress } from "./monday/client";
+import { scanMondayAccount, type MondayScanLogEntry, type MondayScanProgress } from "./monday/client";
 import { createMondayRuntime, isEmbeddedInMonday, type MondayRuntime } from "./monday/runtime";
 import { deleteJson, loadJson, sanitizeText, saveJson } from "./storage";
 import "./App.css";
@@ -69,6 +69,27 @@ function retainReports(report: DsarReport, history: DsarReport[]): DsarReport[] 
   return [report, ...history.filter((entry) => entry.id !== report.id)].slice(0, 12);
 }
 
+function diagnosticLine(entry: MondayScanLogEntry): string {
+  const details = entry.details
+    ? Object.entries(entry.details).map(([key, value]) => `${key}=${String(value)}`).join(" ")
+    : "";
+  return `${entry.timestamp} ${entry.level.toUpperCase()} ${entry.stage} ${entry.message}${details ? ` | ${details}` : ""}`;
+}
+
+function appDiagnostic(level: MondayScanLogEntry["level"], message: string, error?: unknown): MondayScanLogEntry {
+  const errorMessage = error instanceof Error
+    ? error.message.replace(/\s+/g, " ").trim().slice(0, 240)
+    : undefined;
+
+  return {
+    timestamp: new Date().toISOString(),
+    level,
+    stage: "scan",
+    message,
+    ...(errorMessage ? { details: { error: errorMessage } } : {})
+  };
+}
+
 function openReport(report: DsarReport): void {
   const popup = window.open("", "_blank", "noopener,noreferrer");
   if (!popup) {
@@ -92,6 +113,11 @@ function App() {
   const [accountSlug, setAccountSlug] = useState<string | undefined>(embedded ? undefined : "radom-force");
   const [report, setReport] = useState<DsarReport | null>(null);
   const [history, setHistory] = useState<DsarReport[]>([]);
+  const [diagnostics, setDiagnostics] = useState<MondayScanLogEntry[]>([]);
+
+  const appendDiagnostic = useCallback((entry: MondayScanLogEntry) => {
+    setDiagnostics((current) => [...current, entry].slice(-120));
+  }, []);
 
   useEffect(() => {
     if (!embedded) {
@@ -151,6 +177,7 @@ function App() {
     }
 
     return scanMondayAccount(runtime.api, {
+      onLog: appendDiagnostic,
       onProgress: (nextProgress) => {
         setProgress(nextProgress);
         setMessage(`${nextProgress.completed} of ${nextProgress.total} boards scanned`);
@@ -167,12 +194,14 @@ function App() {
     }
 
     try {
+      setDiagnostics([]);
       setStatus("loading");
       setMessage("Scanning boards");
       setProgress(embedded ? null : { completed: 0, total: 1, boardName: "Fixture workspace" });
       const boards = await loadBoards();
       if (!embedded) {
         setProgress({ completed: 1, total: 1, boardName: "Fixture workspace" });
+        appendDiagnostic(appDiagnostic("success", "Fixture scan completed"));
       }
       const nextReport = scanBoards(boards, query);
       const nextHistory = retainReports(nextReport, history);
@@ -188,6 +217,7 @@ function App() {
       setStatus("ready");
       setMessage(`${nextReport.summary.hits} appearances found`);
     } catch (error) {
+      appendDiagnostic(appDiagnostic("error", "Scan stopped", error));
       setStatus("error");
       setMessage(error instanceof Error ? error.message : "Scan failed.");
     }
@@ -208,6 +238,17 @@ function App() {
   function handleCsvDownload() {
     if (!report) return;
     downloadText(`${report.id}.csv`, "text/csv;charset=utf-8", reportToCsv(report));
+  }
+
+  async function handleCopyDiagnostics() {
+    if (diagnostics.length === 0) return;
+    const text = diagnostics.map(diagnosticLine).join("\n");
+
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      downloadText("gdpr-dsar-locator-diagnostics.txt", "text/plain;charset=utf-8", text);
+    }
   }
 
   return (
@@ -273,6 +314,46 @@ function App() {
               <span>{progress.completed} of {progress.total} boards scanned</span>
             </div>
           )}
+
+          <section className="diagnostics-block" aria-label="Scan diagnostics">
+            <div className="mini-heading">
+              <span><ScrollText size={15} aria-hidden="true" /> Scan diagnostics</span>
+              <div className="diagnostic-actions">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyDiagnostics()}
+                  aria-label="Copy diagnostics"
+                  title="Copy diagnostics"
+                  disabled={diagnostics.length === 0}
+                >
+                  <Copy size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDiagnostics([])}
+                  aria-label="Clear diagnostics"
+                  title="Clear diagnostics"
+                  disabled={diagnostics.length === 0}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            {diagnostics.length === 0 ? (
+              <p className="diagnostic-empty">No scan events.</p>
+            ) : (
+              <ol className="diagnostic-list">
+                {diagnostics.slice(-10).map((entry, index) => (
+                  <li className={`diagnostic-entry diagnostic-entry--${entry.level}`} key={`${entry.timestamp}-${index}`}>
+                    <time>{new Date(entry.timestamp).toLocaleTimeString()}</time>
+                    <span>{entry.stage}</span>
+                    <strong>{entry.message}</strong>
+                    {entry.details && <small>{Object.entries(entry.details).map(([key, value]) => `${key}=${String(value)}`).join(" ")}</small>}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
 
           <div className="history-block">
             <div className="mini-heading">

@@ -87,6 +87,10 @@ describe("App", () => {
     });
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
     expect(screen.getByText(/1 of 1 boards scanned/i)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Scan diagnostics" })).toBeInTheDocument();
+    expect(screen.getByText("Scan completed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy diagnostics" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Clear diagnostics" })).toBeEnabled();
   });
 
   it("lets users delete retained reports from monday storage", async () => {

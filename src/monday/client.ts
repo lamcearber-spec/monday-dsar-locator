@@ -76,6 +76,7 @@ export type MondayScanOptions = {
   itemLimit?: number;
   maxBoardPages?: number;
   onProgress?: (progress: MondayScanProgress) => void;
+  onLog?: (entry: MondayScanLogEntry) => void;
 };
 
 export type MondayScanProgress = {
@@ -83,6 +84,43 @@ export type MondayScanProgress = {
   total: number;
   boardName: string;
 };
+
+export type MondayScanLogLevel = "info" | "success" | "warning" | "error";
+
+export type MondayScanLogEntry = {
+  timestamp: string;
+  level: MondayScanLogLevel;
+  stage: "scan" | "board-discovery" | "board-items" | "item-pagination";
+  message: string;
+  details?: Record<string, string | number | boolean>;
+};
+
+type LogContext = {
+  stage: MondayScanLogEntry["stage"];
+  details?: MondayScanLogEntry["details"];
+  onLog?: MondayScanOptions["onLog"];
+};
+
+function emitLog(
+  onLog: MondayScanOptions["onLog"],
+  stage: MondayScanLogEntry["stage"],
+  level: MondayScanLogLevel,
+  message: string,
+  details?: MondayScanLogEntry["details"]
+): void {
+  onLog?.({
+    timestamp: new Date().toISOString(),
+    level,
+    stage,
+    message,
+    ...(details && Object.keys(details).length > 0 ? { details } : {})
+  });
+}
+
+function safeErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : "Unknown monday API error";
+  return message.replace(/\s+/g, " ").trim().slice(0, 240);
+}
 
 const columnValueFields = `
   id
@@ -152,6 +190,7 @@ async function queryWithRetry(
   api: MondayApi,
   query: string,
   variables: Record<string, unknown>,
+  logContext: LogContext,
   retries = 2
 ): Promise<Record<string, unknown>> {
   let attempt = 0;
@@ -165,6 +204,11 @@ async function queryWithRetry(
       }
 
       attempt += 1;
+      emitLog(logContext.onLog, logContext.stage, "warning", "Retrying monday API request", {
+        ...logContext.details,
+        attempt,
+        error: safeErrorMessage(error)
+      });
       await pause(500 * attempt);
     }
   }
@@ -174,22 +218,35 @@ async function queryWithAdaptiveLimit(
   api: MondayApi,
   query: string,
   variables: Record<string, unknown>,
-  initialLimit: number
+  initialLimit: number,
+  logContext: LogContext
 ): Promise<{ data: Record<string, unknown>; limit: number }> {
   let limit = initialLimit;
 
   while (true) {
     try {
       return {
-        data: await queryWithRetry(api, query, { ...variables, limit }),
+        data: await queryWithRetry(api, query, { ...variables, limit }, logContext),
         limit
       };
     } catch (error) {
       if (!shouldReducePageSize(error) || limit <= 25) {
+        emitLog(logContext.onLog, logContext.stage, "error", "monday API request failed", {
+          ...logContext.details,
+          limit,
+          error: safeErrorMessage(error)
+        });
         throw error;
       }
 
-      limit = Math.max(25, Math.floor(limit / 2));
+      const nextLimit = Math.max(25, Math.floor(limit / 2));
+      emitLog(logContext.onLog, logContext.stage, "warning", "Reduced page size after monday API error", {
+        ...logContext.details,
+        previousLimit: limit,
+        nextLimit,
+        error: safeErrorMessage(error)
+      });
+      limit = nextLimit;
     }
   }
 }
@@ -269,7 +326,12 @@ function normalizeBoard(board: ApiBoard): DsarBoard {
   };
 }
 
-async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardPages: number): Promise<ApiBoardSummary[]> {
+async function fetchBoardSummaries(
+  api: MondayApi,
+  boardLimit: number,
+  maxBoardPages: number,
+  onLog?: MondayScanOptions["onLog"]
+): Promise<ApiBoardSummary[]> {
   const summaries: ApiBoardSummary[] = [];
   const seenBoardIds = new Set<string>();
   let pageLimit = boardLimit;
@@ -282,7 +344,11 @@ async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardP
           name
         }
       }
-    `, { page }, pageLimit);
+    `, { page }, pageLimit, {
+      stage: "board-discovery",
+      details: { page },
+      onLog
+    });
     const data = result.data;
     pageLimit = result.limit;
 
@@ -300,6 +366,12 @@ async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardP
       return true;
     });
     summaries.push(...newBoards);
+    emitLog(onLog, "board-discovery", "info", "Board discovery page loaded", {
+      page,
+      pageLimit,
+      returnedBoards: boards.length,
+      newBoards: newBoards.length
+    });
 
     if (newBoards.length === 0) {
       break;
@@ -313,7 +385,12 @@ async function fetchBoardSummaries(api: MondayApi, boardLimit: number, maxBoardP
   return summaries;
 }
 
-async function fetchBoardItems(api: MondayApi, summary: ApiBoardSummary, itemLimit: number): Promise<DsarBoard> {
+async function fetchBoardItems(
+  api: MondayApi,
+  summary: ApiBoardSummary,
+  itemLimit: number,
+  onLog?: MondayScanOptions["onLog"]
+): Promise<DsarBoard> {
   const firstResult = await queryWithAdaptiveLimit(api, `
     query BoardItems($boardId: [ID!]!, $limit: Int!) {
       boards(ids: $boardId) {
@@ -326,7 +403,11 @@ async function fetchBoardItems(api: MondayApi, summary: ApiBoardSummary, itemLim
         }
       }
     }
-  `, { boardId: [summary.id] }, itemLimit);
+  `, { boardId: [summary.id] }, itemLimit, {
+    stage: "board-items",
+    details: { boardId: summary.id },
+    onLog
+  });
   const firstPage = firstResult.data;
   let pageLimit = firstResult.limit;
 
@@ -338,8 +419,18 @@ async function fetchBoardItems(api: MondayApi, summary: ApiBoardSummary, itemLim
   const board = boards[0] as ApiBoard;
   const normalized = normalizeBoard(board);
   let cursor = board.items_page?.cursor ?? null;
+  let itemPage = 1;
+
+  emitLog(onLog, "board-items", "info", "First item page loaded", {
+    boardId: summary.id,
+    itemPage,
+    itemLimit: pageLimit,
+    items: normalized.items.length,
+    hasNextPage: Boolean(cursor)
+  });
 
   while (cursor) {
+    itemPage += 1;
     const nextResult = await queryWithAdaptiveLimit(api, `
       query NextItems($cursor: String!, $limit: Int!) {
         next_items_page(cursor: $cursor, limit: $limit) {
@@ -347,13 +438,25 @@ async function fetchBoardItems(api: MondayApi, summary: ApiBoardSummary, itemLim
           items { ${itemFields} }
         }
       }
-    `, { cursor }, pageLimit);
+    `, { cursor }, pageLimit, {
+      stage: "item-pagination",
+      details: { boardId: summary.id, itemPage },
+      onLog
+    });
     const nextPage = nextResult.data;
     pageLimit = nextResult.limit;
 
     const next = nextPage.next_items_page as ApiItemsPage | undefined;
-    normalized.items.push(...(next?.items ?? []).map((item) => normalizeItem(item, columnMap(normalized.columns))));
+    const nextItems = (next?.items ?? []).map((item) => normalizeItem(item, columnMap(normalized.columns)));
+    normalized.items.push(...nextItems);
     cursor = next?.cursor ?? null;
+    emitLog(onLog, "item-pagination", "info", "Additional item page loaded", {
+      boardId: summary.id,
+      itemPage,
+      itemLimit: pageLimit,
+      items: nextItems.length,
+      hasNextPage: Boolean(cursor)
+    });
   }
 
   return normalized;
@@ -365,14 +468,47 @@ export async function scanMondayAccount(api: MondayApi, options: MondayScanOptio
   const maxBoardPages = options.maxBoardPages === undefined
     ? Number.POSITIVE_INFINITY
     : Math.max(1, options.maxBoardPages);
-  const summaries = await fetchBoardSummaries(api, boardLimit, maxBoardPages);
+  emitLog(options.onLog, "scan", "info", "Scan started", {
+    boardLimit,
+    itemLimit,
+    maxBoardPages: Number.isFinite(maxBoardPages) ? maxBoardPages : "all"
+  });
 
-  const boards: DsarBoard[] = [];
-  for (const [index, summary] of summaries.entries()) {
-    options.onProgress?.({ completed: index, total: summaries.length, boardName: summary.name });
-    boards.push(await fetchBoardItems(api, summary, itemLimit));
-    options.onProgress?.({ completed: index + 1, total: summaries.length, boardName: summary.name });
+  try {
+    const summaries = await fetchBoardSummaries(api, boardLimit, maxBoardPages, options.onLog);
+    emitLog(options.onLog, "board-discovery", "success", "Board discovery completed", {
+      boards: summaries.length
+    });
+
+    const boards: DsarBoard[] = [];
+    for (const [index, summary] of summaries.entries()) {
+      const position = index + 1;
+      options.onProgress?.({ completed: index, total: summaries.length, boardName: summary.name });
+      emitLog(options.onLog, "board-items", "info", "Loading board", {
+        boardId: summary.id,
+        position,
+        totalBoards: summaries.length
+      });
+      const board = await fetchBoardItems(api, summary, itemLimit, options.onLog);
+      boards.push(board);
+      emitLog(options.onLog, "board-items", "success", "Board loaded", {
+        boardId: summary.id,
+        position,
+        totalBoards: summaries.length,
+        items: board.items.length
+      });
+      options.onProgress?.({ completed: position, total: summaries.length, boardName: summary.name });
+    }
+
+    emitLog(options.onLog, "scan", "success", "Scan completed", {
+      boards: boards.length,
+      items: boards.reduce((total, board) => total + board.items.length, 0)
+    });
+    return boards;
+  } catch (error) {
+    emitLog(options.onLog, "scan", "error", "Scan failed", {
+      error: safeErrorMessage(error)
+    });
+    throw error;
   }
-
-  return boards;
 }
