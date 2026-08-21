@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { scanMondayAccount, type MondayApi, type MondayScanLogEntry } from "./client";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("scanMondayAccount", () => {
   it("paginates boards and items using read-only monday query shapes", async () => {
@@ -274,5 +278,108 @@ describe("scanMondayAccount", () => {
 
     await expect(scanMondayAccount(api)).resolves.toHaveLength(1);
     expect(requestedItemLimits).toEqual([500, 250]);
+  });
+
+  it("uses item column metadata without querying the rate-limited boards.columns field", async () => {
+    const queries: string[] = [];
+    let summaryLoaded = false;
+
+    const api: MondayApi = async (query) => {
+      queries.push(query);
+
+      if (query.includes("BoardSummaries")) {
+        if (summaryLoaded) {
+          return { data: { boards: [] } };
+        }
+        summaryLoaded = true;
+        return { data: { boards: [{ id: "b1", name: "Requests" }] } };
+      }
+
+      return {
+        data: {
+          boards: [{
+            id: "b1",
+            name: "Requests",
+            items_page: {
+              cursor: null,
+              items: [{
+                id: "i1",
+                name: "Request",
+                column_values: [{
+                  id: "email",
+                  column: { id: "email", title: "Email address", type: "email" },
+                  text: "maria@example.com",
+                  value: null,
+                  type: "email"
+                }],
+                updates: [],
+                subitems: []
+              }]
+            }
+          }]
+        }
+      };
+    };
+
+    const boards = await scanMondayAccount(api);
+    const boardItemsQuery = queries.find((query) => query.includes("BoardItems")) ?? "";
+
+    expect(boardItemsQuery).not.toContain("columns { id title type }");
+    expect(boardItemsQuery).toContain("column { id title type }");
+    expect(boards[0].columns).toEqual([{ id: "email", title: "Email address", type: "email" }]);
+    expect(boards[0].items[0].columnValues[0].title).toBe("Email address");
+  });
+
+  it("waits through temporary tooManyRequests responses and resumes the same board", async () => {
+    vi.useFakeTimers();
+    const logs: MondayScanLogEntry[] = [];
+    let summaryLoaded = false;
+    let boardAttempts = 0;
+
+    const api: MondayApi = async (query) => {
+      if (query.includes("BoardSummaries")) {
+        if (summaryLoaded) {
+          return { data: { boards: [] } };
+        }
+        summaryLoaded = true;
+        return { data: { boards: [{ id: "b1", name: "Large account board" }] } };
+      }
+
+      boardAttempts += 1;
+      if (boardAttempts <= 3) {
+        throw Object.assign(new Error("Graphql validation errors"), {
+          data: {
+            errors: [{
+              message: "Rate limit already blocked for board-columns-errors",
+              extensions: { code: "tooManyRequests", retry_in_seconds: 2, status_code: 400 }
+            }]
+          }
+        });
+      }
+
+      return {
+        data: {
+          boards: [{
+            id: "b1",
+            name: "Large account board",
+            items_page: { cursor: null, items: [] }
+          }]
+        }
+      };
+    };
+
+    const scan = scanMondayAccount(api, { onLog: (entry) => logs.push(entry) });
+    await vi.runAllTimersAsync();
+
+    await expect(scan).resolves.toHaveLength(1);
+    expect(boardAttempts).toBe(4);
+    expect(logs).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        stage: "board-items",
+        level: "warning",
+        message: "Waiting for monday rate limit",
+        details: expect.objectContaining({ attempt: 3, delaySeconds: 2 })
+      })
+    ]));
   });
 });

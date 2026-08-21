@@ -30,6 +30,7 @@ type ApiMirroredItem = {
 
 type ApiColumnValue = {
   id: string;
+  column?: ApiColumn | null;
   text?: string | null;
   value?: unknown;
   type?: string | null;
@@ -124,6 +125,7 @@ function safeErrorMessage(error: unknown): string {
 
 const columnValueFields = `
   id
+  column { id title type }
   text
   value
   type
@@ -169,12 +171,77 @@ function dataRecord(response: { data?: unknown; errors?: Array<{ message?: strin
   return response.data as Record<string, unknown>;
 }
 
+function isRateLimitError(error: unknown): boolean {
+  const visited = new Set<unknown>();
+
+  function hasRateLimitSignal(value: unknown): boolean {
+    if (typeof value === "string") {
+      return /tooManyRequests|too many requests|rate limit|field limit|temporarily blocked/i.test(value);
+    }
+
+    if (!value || typeof value !== "object" || visited.has(value)) {
+      return false;
+    }
+
+    visited.add(value);
+    if (value instanceof Error && hasRateLimitSignal(value.message)) {
+      return true;
+    }
+
+    return Object.entries(value).some(([key, nested]) => (
+      hasRateLimitSignal(key) || hasRateLimitSignal(nested)
+    ));
+  }
+
+  return hasRateLimitSignal(error);
+}
+
+function retryAfterSeconds(error: unknown, attempt: number): number {
+  const visited = new Set<unknown>();
+
+  function findRetrySeconds(value: unknown): number | undefined {
+    if (!value || typeof value !== "object" || visited.has(value)) {
+      return undefined;
+    }
+
+    visited.add(value);
+    for (const [key, nested] of Object.entries(value)) {
+      if (/^retry_?in_?seconds$/i.test(key)) {
+        const seconds = Number(nested);
+        if (Number.isFinite(seconds) && seconds > 0) {
+          return Math.min(300, Math.ceil(seconds));
+        }
+      }
+
+      const nestedSeconds = findRetrySeconds(nested);
+      if (nestedSeconds !== undefined) {
+        return nestedSeconds;
+      }
+    }
+
+    return undefined;
+  }
+
+  const structuredDelay = findRetrySeconds(error);
+  if (structuredDelay !== undefined) {
+    return structuredDelay;
+  }
+
+  const message = error instanceof Error ? error.message : "";
+  const messageDelay = message.match(/retry_?in_?seconds[^0-9]*(\d+)/i);
+  if (messageDelay) {
+    return Math.min(300, Math.max(1, Number(messageDelay[1])));
+  }
+
+  return Math.min(60, 15 * attempt);
+}
+
 function isRetryable(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;
   }
 
-  return /rate|cursor|timeout|temporar/i.test(error.message);
+  return isRateLimitError(error) || /cursor|timeout|temporar/i.test(error.message);
 }
 
 function shouldReducePageSize(error: unknown): boolean {
@@ -199,17 +266,30 @@ async function queryWithRetry(
     try {
       return dataRecord(await api(query, { variables }));
     } catch (error) {
-      if (attempt >= retries || !isRetryable(error)) {
+      const rateLimited = isRateLimitError(error);
+      const retryLimit = rateLimited ? 5 : retries;
+      if (attempt >= retryLimit || !isRetryable(error)) {
         throw error;
       }
 
       attempt += 1;
-      emitLog(logContext.onLog, logContext.stage, "warning", "Retrying monday API request", {
-        ...logContext.details,
-        attempt,
-        error: safeErrorMessage(error)
-      });
-      await pause(500 * attempt);
+      if (rateLimited) {
+        const delaySeconds = retryAfterSeconds(error, attempt);
+        emitLog(logContext.onLog, logContext.stage, "warning", "Waiting for monday rate limit", {
+          ...logContext.details,
+          attempt,
+          delaySeconds,
+          error: safeErrorMessage(error)
+        });
+        await pause(delaySeconds * 1000);
+      } else {
+        emitLog(logContext.onLog, logContext.stage, "warning", "Retrying monday API request", {
+          ...logContext.details,
+          attempt,
+          error: safeErrorMessage(error)
+        });
+        await pause(500 * attempt);
+      }
     }
   }
 }
@@ -263,25 +343,11 @@ function parseColumnValue(raw: unknown): unknown {
   }
 }
 
-function normalizeColumns(columns: ApiColumn[] | undefined): DsarColumn[] {
-  return (columns ?? []).map((column) => ({
-    id: column.id,
-    title: column.title,
-    type: column.type
-  }));
-}
-
-function columnMap(columns: DsarColumn[]): Map<string, DsarColumn> {
-  return new Map(columns.map((column) => [column.id, column]));
-}
-
-function normalizeColumnValue(value: ApiColumnValue, columns: Map<string, DsarColumn>): DsarColumnValue {
-  const column = columns.get(value.id);
-
+function normalizeColumnValue(value: ApiColumnValue): DsarColumnValue {
   return {
     id: value.id,
-    title: column?.title ?? value.id,
-    type: value.type ?? column?.type ?? "",
+    title: value.column?.title ?? value.id,
+    type: value.type ?? value.column?.type ?? "",
     text: value.text ?? "",
     value: parseColumnValue(value.value),
     displayValue: value.display_value ?? null,
@@ -302,27 +368,45 @@ function normalizeUpdate(update: ApiUpdate): DsarUpdate {
   };
 }
 
-function normalizeItem(item: ApiItem, columns: Map<string, DsarColumn>): DsarItem {
+function normalizeItem(item: ApiItem): DsarItem {
   return {
     id: item.id,
     name: item.name,
     url: item.url,
     groupTitle: item.group?.title,
-    columnValues: (item.column_values ?? []).map((value) => normalizeColumnValue(value, columns)),
+    columnValues: (item.column_values ?? []).map(normalizeColumnValue),
     updates: (item.updates ?? []).map(normalizeUpdate),
-    subitems: (item.subitems ?? []).map((subitem) => normalizeItem(subitem, columns))
+    subitems: (item.subitems ?? []).map(normalizeItem)
   };
 }
 
 function normalizeBoard(board: ApiBoard): DsarBoard {
-  const columns = normalizeColumns(board.columns);
-  const byColumnId = columnMap(columns);
+  const items = (board.items_page?.items ?? []).map(normalizeItem);
+  const columnsById = new Map<string, DsarColumn>();
+
+  function collectColumns(item: DsarItem): void {
+    for (const value of item.columnValues) {
+      if (!columnsById.has(value.id)) {
+        columnsById.set(value.id, {
+          id: value.id,
+          title: value.title ?? value.id,
+          type: value.type ?? ""
+        });
+      }
+    }
+
+    for (const subitem of item.subitems ?? []) {
+      collectColumns(subitem);
+    }
+  }
+
+  items.forEach(collectColumns);
 
   return {
     id: board.id,
     name: board.name,
-    columns,
-    items: (board.items_page?.items ?? []).map((item) => normalizeItem(item, byColumnId))
+    columns: Array.from(columnsById.values()),
+    items
   };
 }
 
@@ -396,7 +480,6 @@ async function fetchBoardItems(
       boards(ids: $boardId) {
         id
         name
-        columns { id title type }
         items_page(limit: $limit) {
           cursor
           items { ${itemFields} }
@@ -447,7 +530,7 @@ async function fetchBoardItems(
     pageLimit = nextResult.limit;
 
     const next = nextPage.next_items_page as ApiItemsPage | undefined;
-    const nextItems = (next?.items ?? []).map((item) => normalizeItem(item, columnMap(normalized.columns)));
+    const nextItems = (next?.items ?? []).map(normalizeItem);
     normalized.items.push(...nextItems);
     cursor = next?.cursor ?? null;
     emitLog(onLog, "item-pagination", "info", "Additional item page loaded", {
