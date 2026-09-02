@@ -4,7 +4,13 @@ import type { DsarBoard, DsarColumn, DsarColumnValue, DsarItem, DsarUpdate } fro
 export type MondayApi = (
   query: string,
   options?: { variables?: Record<string, unknown> }
-) => Promise<{ data?: unknown; errors?: Array<{ message?: string }> }>;
+) => Promise<{
+  data?: unknown;
+  errors?: Array<{
+    message?: string;
+    extensions?: Record<string, unknown>;
+  }>;
+}>;
 
 type ApiColumn = {
   id: string;
@@ -159,9 +165,12 @@ const itemFields = `
   }
 `;
 
-function dataRecord(response: { data?: unknown; errors?: Array<{ message?: string }> }): Record<string, unknown> {
+function dataRecord(response: Awaited<ReturnType<MondayApi>>): Record<string, unknown> {
   if (response.errors?.length) {
-    throw new Error(response.errors.map((error) => error.message ?? "monday API error").join("; "));
+    throw Object.assign(
+      new Error(response.errors.map((error) => error.message ?? "monday API error").join("; ")),
+      { data: response }
+    );
   }
 
   if (!response.data || typeof response.data !== "object") {
@@ -196,7 +205,41 @@ function isRateLimitError(error: unknown): boolean {
   return hasRateLimitSignal(error);
 }
 
-function retryAfterSeconds(error: unknown, attempt: number): number {
+function isTransientError(error: unknown): boolean {
+  const visited = new Set<unknown>();
+  const transientSignal = /REQUEST_TIMEOUT|request timed out|received timeout|gateway timeout|service unavailable|dependencyUnreachable|temporarily unavailable|HTTP\s*(?:503|504)/i;
+  const statusKey = /^(?:status|status_?code|http_?status(?:_?code)?|response_?status(?:_?code)?)$/i;
+
+  function hasTransientSignal(value: unknown): boolean {
+    if (typeof value === "string") {
+      return transientSignal.test(value);
+    }
+
+    if (!value || typeof value !== "object" || visited.has(value)) {
+      return false;
+    }
+
+    visited.add(value);
+    if (value instanceof Error && hasTransientSignal(value.message)) {
+      return true;
+    }
+
+    return Object.entries(value).some(([key, nested]) => {
+      if (statusKey.test(key)) {
+        const status = Number(nested);
+        if (status === 503 || status === 504) {
+          return true;
+        }
+      }
+
+      return hasTransientSignal(key) || hasTransientSignal(nested);
+    });
+  }
+
+  return hasTransientSignal(error);
+}
+
+function retryAfterSeconds(error: unknown, attempt: number, rateLimited: boolean): number {
   const visited = new Set<unknown>();
 
   function findRetrySeconds(value: unknown): number | undefined {
@@ -233,15 +276,15 @@ function retryAfterSeconds(error: unknown, attempt: number): number {
     return Math.min(300, Math.max(1, Number(messageDelay[1])));
   }
 
-  return Math.min(60, 15 * attempt);
+  return rateLimited
+    ? Math.min(60, 15 * attempt)
+    : Math.min(30, 2 ** attempt);
 }
 
 function isRetryable(error: unknown): boolean {
-  if (!(error instanceof Error)) {
-    return false;
-  }
-
-  return isRateLimitError(error) || /cursor|timeout|temporar/i.test(error.message);
+  return isRateLimitError(error)
+    || isTransientError(error)
+    || (error instanceof Error && /cursor|temporar/i.test(error.message));
 }
 
 function shouldReducePageSize(error: unknown): boolean {
@@ -267,15 +310,25 @@ async function queryWithRetry(
       return dataRecord(await api(query, { variables }));
     } catch (error) {
       const rateLimited = isRateLimitError(error);
-      const retryLimit = rateLimited ? 5 : retries;
+      const transient = isTransientError(error);
+      const retryLimit = rateLimited || transient ? 5 : retries;
       if (attempt >= retryLimit || !isRetryable(error)) {
         throw error;
       }
 
       attempt += 1;
       if (rateLimited) {
-        const delaySeconds = retryAfterSeconds(error, attempt);
+        const delaySeconds = retryAfterSeconds(error, attempt, true);
         emitLog(logContext.onLog, logContext.stage, "warning", "Waiting for monday rate limit", {
+          ...logContext.details,
+          attempt,
+          delaySeconds,
+          error: safeErrorMessage(error)
+        });
+        await pause(delaySeconds * 1000);
+      } else if (transient) {
+        const delaySeconds = retryAfterSeconds(error, attempt, false);
+        emitLog(logContext.onLog, logContext.stage, "warning", "Waiting before retrying monday API request", {
           ...logContext.details,
           attempt,
           delaySeconds,
@@ -310,7 +363,7 @@ async function queryWithAdaptiveLimit(
         limit
       };
     } catch (error) {
-      if (!shouldReducePageSize(error) || limit <= 25) {
+      if (isTransientError(error) || !shouldReducePageSize(error) || limit <= 25) {
         emitLog(logContext.onLog, logContext.stage, "error", "monday API request failed", {
           ...logContext.details,
           limit,

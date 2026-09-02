@@ -382,4 +382,158 @@ describe("scanMondayAccount", () => {
       })
     ]));
   });
+
+  it("retries REQUEST_TIMEOUT responses on the same board before reducing the page size", async () => {
+    vi.useFakeTimers();
+    const logs: MondayScanLogEntry[] = [];
+    const progress: Array<{ completed: number; total: number; boardName: string }> = [];
+    const requestedBoards: string[] = [];
+    const requestedLimits: number[] = [];
+    let summaryLoaded = false;
+    let slowBoardAttempts = 0;
+
+    const api: MondayApi = async (query, options) => {
+      const variables = options?.variables ?? {};
+      if (query.includes("BoardSummaries")) {
+        if (summaryLoaded) {
+          return { data: { boards: [] } };
+        }
+        summaryLoaded = true;
+        return {
+          data: {
+            boards: [
+              { id: "b1", name: "Completed board" },
+              { id: "b2", name: "Slow board" }
+            ]
+          }
+        };
+      }
+
+      const boardId = Array.isArray(variables.boardId) ? String(variables.boardId[0]) : "";
+      requestedBoards.push(boardId);
+      requestedLimits.push(Number(variables.limit));
+      if (boardId === "b2") {
+        slowBoardAttempts += 1;
+        if (slowBoardAttempts <= 3) {
+          return {
+            errors: [{
+              message: "The request timed out while loading this board",
+              extensions: { code: "REQUEST_TIMEOUT", status_code: 504 }
+            }]
+          };
+        }
+      }
+
+      return {
+        data: {
+          boards: [{
+            id: boardId,
+            name: boardId === "b1" ? "Completed board" : "Slow board",
+            items_page: { cursor: null, items: [] }
+          }]
+        }
+      };
+    };
+
+    const scan = scanMondayAccount(api, {
+      onLog: (entry) => logs.push(entry),
+      onProgress: (entry) => progress.push(entry)
+    });
+    await vi.runAllTimersAsync();
+
+    await expect(scan).resolves.toHaveLength(2);
+    expect(requestedBoards).toEqual(["b1", "b2", "b2", "b2", "b2"]);
+    expect(requestedLimits).toEqual([500, 500, 500, 500, 500]);
+    expect(progress).toEqual([
+      { completed: 0, total: 2, boardName: "Completed board" },
+      { completed: 1, total: 2, boardName: "Completed board" },
+      { completed: 1, total: 2, boardName: "Slow board" },
+      { completed: 2, total: 2, boardName: "Slow board" }
+    ]);
+    expect(logs).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        stage: "board-items",
+        level: "warning",
+        message: "Waiting before retrying monday API request",
+        details: expect.objectContaining({
+          boardId: "b2",
+          attempt: 3,
+          delaySeconds: 8
+        })
+      })
+    ]));
+  });
+
+  it("retries SDK-wrapped HTTP 503 and 504 failures without changing boards or page size", async () => {
+    vi.useFakeTimers();
+    const requestedLimits: number[] = [];
+    let summaryLoaded = false;
+    let boardAttempts = 0;
+
+    const api: MondayApi = async (query, options) => {
+      const variables = options?.variables ?? {};
+      if (query.includes("BoardSummaries")) {
+        if (summaryLoaded) {
+          return { data: { boards: [] } };
+        }
+        summaryLoaded = true;
+        return { data: { boards: [{ id: "b1", name: "Transient board" }] } };
+      }
+
+      boardAttempts += 1;
+      requestedLimits.push(Number(variables.limit));
+      if (boardAttempts <= 2) {
+        const statusCode = boardAttempts === 1 ? 503 : 504;
+        throw Object.assign(new Error("Graphql validation errors"), {
+          data: {
+            errors: [{
+              message: "Upstream service did not complete the request",
+              extensions: { status_code: statusCode }
+            }]
+          }
+        });
+      }
+
+      return {
+        data: {
+          boards: [{
+            id: "b1",
+            name: "Transient board",
+            items_page: { cursor: null, items: [] }
+          }]
+        }
+      };
+    };
+
+    const scan = scanMondayAccount(api);
+    await vi.runAllTimersAsync();
+
+    await expect(scan).resolves.toHaveLength(1);
+    expect(boardAttempts).toBe(3);
+    expect(requestedLimits).toEqual([500, 500, 500]);
+  });
+
+  it("stops after five transient retries instead of retrying indefinitely", async () => {
+    vi.useFakeTimers();
+    let attempts = 0;
+
+    const api: MondayApi = async () => {
+      attempts += 1;
+      throw Object.assign(new Error("Graphql validation errors"), {
+        data: {
+          errors: [{
+            message: "Service unavailable",
+            extensions: { status_code: 503 }
+          }]
+        }
+      });
+    };
+
+    const scan = scanMondayAccount(api);
+    const rejection = expect(scan).rejects.toThrow("Graphql validation errors");
+    await vi.runAllTimersAsync();
+
+    await rejection;
+    expect(attempts).toBe(6);
+  });
 });
